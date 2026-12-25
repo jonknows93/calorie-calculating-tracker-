@@ -374,11 +374,13 @@ const progressStore={
 };
 // ---- progress page ----
 (()=>{
-  let months=3;
+  let months=3,view='all',example=false;
   const LB=0.45359237,R=n=>Math.round(n*10)/10;
   const card=$('progress');
   card.innerHTML=`<h2>Progress</h2>
 <div class="two"><button type="button" data-m="3">3 months</button><button type="button" data-m="6">6 months</button></div>
+<div class="two views" style="margin-top:.5rem"><button type="button" data-v="all" style="grid-column:1/-1">All three</button><button type="button" data-v="fat">Body fat %</button><button type="button" data-v="weight">Body weight</button><button type="button" data-v="cal" style="grid-column:1/-1">Weekly calories</button></div>
+<div id="combined"></div>
 <h3>Body reading</h3>
 <form id="bodyform">
 <div class="row"><label for="bdate">Date</label><input id="bdate" type="date" style="width:60%" required></div>
@@ -415,6 +417,54 @@ const progressStore={
     }
     say(points[points.length-1]);box.append(s,read);return box;
   }
+  // One large graph. A single view shows real values; "all" shows percent change from each line's first point.
+  function big(lines,first,last){
+    const box=el('div');
+    const all=view==='all',use=lines.filter(l=>(all||l.id===view));
+    const have=use.filter(l=>l.points.length);
+    if(!have.length){box.append(el('div','mute','No data yet.'));return box}
+    const val=(l,p)=>all?(p[1]/l.points[0][1]-1)*100:p[1];
+    const vals=have.flatMap(l=>l.points.map(p=>val(l,p)));
+    let lo=Math.min(...vals),hi=Math.max(...vals);
+    const pad=(hi-lo)*.15||(all?1:Math.abs(hi)*.02||1);lo-=pad;hi+=pad;
+    const W=340,H=300,L=14,Rt=54,T=18,B=24;
+    const x=k=>L+(time(k)-time(first))/(time(last)-time(first))*(W-L-Rt),y=v=>T+(hi-v)/(hi-lo)*(H-T-B);
+    const s=svg('svg',{viewBox:`0 0 ${W} ${H}`,width:'100%',role:'img','aria-label':'Progress graph'});
+    const text=(tx,ty,t,anchor,fill)=>s.append(svg('text',{x:tx,y:ty,'text-anchor':anchor,'font-size':12,fill:fill||'var(--mute)'},t));
+    const label=v=>all?(v>0?'+':'')+R(v)+'%':String(R(v));
+    for(const v of [hi,(hi+lo)/2,lo]){s.append(svg('line',{x1:0,x2:W-Rt+6,y1:y(v),y2:y(v),stroke:'var(--line)'}));text(W-Rt+10,y(v)+4,label(v),'start')}
+    text(L,H-6,short(first),'start');text(W-Rt,H-6,short(last),'end');
+    const guide=svg('line',{y1:T,y2:H-B,stroke:'var(--mute)','stroke-dasharray':'6 6',visibility:'hidden'});s.append(guide);
+    const read=el('div','mute'),say=(l,p)=>{
+      guide.setAttribute('x1',x(p[0]));guide.setAttribute('x2',x(p[0]));guide.setAttribute('visibility','visible');
+      read.textContent=`${l.name}, ${l.id==='cal'?'week of ':''}${short(p[0])}: ${R(p[1])} ${l.unit}${all?' ('+label(val(l,p))+')':''}`;
+    };
+    for(const l of have){
+      s.append(svg('polyline',{points:l.points.map(p=>x(p[0])+','+y(val(l,p))).join(' '),fill:'none',stroke:l.color,'stroke-width':2}));
+      l.points.forEach((p,i)=>{
+        const at={cx:x(p[0]),cy:y(val(l,p))};
+        s.append(svg('circle',{...at,r:4.5,fill:'var(--card)',stroke:l.color,'stroke-width':2}));
+        if(!all&&(l.points.length<=6||i===l.points.length-1))text(at.cx,at.cy-10,String(R(p[1])),'middle','var(--ink)');
+        const hit=svg('circle',{...at,r:13,fill:'transparent'});hit.onclick=hit.onpointerenter=()=>say(l,p);s.append(hit);
+      });
+    }
+    if(all){
+      for(const l of use){
+        const r=el('div','row'),n=el('span','',l.name),dot=el('span','dot');dot.style.background=l.color;n.prepend(dot);
+        const p=l.points[l.points.length-1];
+        r.append(n,el('strong','',p?`${R(p[1])} ${l.unit}, ${label(val(l,p))}`:'No data'));box.append(r);
+      }
+      box.append(el('div','mute','Lines show percent change from the first point in this range.'));
+    }
+    box.append(s,read);
+    if(!all){const l=have[0];say(l,l.points[l.points.length-1])}
+    return box;
+  }
+  // Made-up numbers, only to show what the graph looks like. Never saved.
+  function sample(now){
+    const pts=(vals)=>vals.map((v,i)=>[iso(new Date(now.getFullYear(),now.getMonth(),now.getDate()-7*(vals.length-1-i))),v]);
+    return {weight:pts([200,199,197,198,196,194,193,192]),fat:pts([30,29.8,29.5,29.6,29,28.4,28.2,27.9]),cal:pts([2400,2300,2250,2350,2200,2150,2180,2100])};
+  }
   function draw(){
     const store=progressStore.get(),unit=store.unit||'lb',now=new Date();
     card.querySelectorAll('[data-m]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.m===months)));
@@ -427,10 +477,23 @@ const progressStore={
     const series=fn=>shown.map(k=>[k,fn(store.body[k])]).filter(p=>p[1]!=null);
     const days=progressStore.days().filter(d=>within(d.k)).sort((a,b)=>a.k.localeCompare(b.k));
     const eat=id=>days.filter(d=>d[id]!=null).map(d=>[d.k,d[id]]);
+    // Average of the days that have food logged, per week starting Sunday.
+    const weeks={};
+    for(const d of days){if(d.cal==null)continue;const t=new Date(time(d.k)),k=new Date(t-t.getUTCDay()*864e5).toISOString().slice(0,10);(weeks[k]=weeks[k]||[]).push(d.cal)}
+    const real={weight:series(weight),fat:series(fat),cal:Object.keys(weeks).sort().map(k=>[k<first?first:k,weeks[k].reduce((a,v)=>a+v,0)/weeks[k].length])};
+    const from=example?sample(now):real;
+    card.querySelectorAll('[data-v]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.v===view)));
+    const graphBox=big([
+      {id:'fat',name:'Body fat',unit:'%',color:'#c2437a',points:from.fat},
+      {id:'weight',name:'Weight',unit:example?'lb':unit,color:'#2a78d6',points:from.weight},
+      {id:'cal',name:'Weekly calories',unit:'calories',color:'#eda100',points:from.cal}],first,last);
+    const extra=[];
+    if(progressStore.example){
+      const b=el('button','wide',example?'Hide made-up example':'Show made-up example');b.type='button';b.onclick=()=>{example=!example;draw()};
+      extra.push(...(example?[el('div','mute','EXAMPLE: these numbers are made up.')]:[]),b);
+    }
+    $('combined').replaceChildren(...extra,graphBox);
     $('charts').replaceChildren(
-      graph('Body weight',unit,'#2a78d6',series(weight),first,last),
-      graph('Body fat (average)','%','#2a78d6',series(fat),first,last),
-      graph('Calories','calories','#2a78d6',eat('cal'),first,last),
       graph('Protein','g','#2a78d6',eat('protein'),first,last),
       graph('Carbs','g','#eda100',eat('carbs'),first,last),
       graph('Fat','g','#c2437a',eat('fat'),first,last));
@@ -442,6 +505,7 @@ const progressStore={
     }):[el('div','mute','None yet.')]));
   }
   card.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{months=+b.dataset.m;draw()});
+  card.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{view=b.dataset.v;draw()});
   $('bunit').onchange=()=>{progressStore.change(s=>{s.unit=$('bunit').value});draw()};
   $('bodyform').onsubmit=e=>{
     e.preventDefault();
