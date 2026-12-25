@@ -93,10 +93,7 @@ summary{cursor:pointer;font-weight:700}
 <div class="water"><h3 style="margin-top:0">Water</h3><div><strong id="wtotal" style="display:inline">0</strong> oz</div><input id="water" type="number" min="0" step="any" inputmode="decimal" aria-label="Water in ounces" placeholder="oz"><button type="button" id="addwater">Add water</button><button type="button" id="undowater">Undo</button></div></div>
 </section>
 
-<section data-tab="progress" hidden>
-<h2>Progress</h2>
-<div class="mute">No graphs yet.</div>
-</section>
+<section data-tab="progress" id="progress" hidden></section>
 
 <section data-tab="week" hidden>
 <h2>Eaten this week</h2>
@@ -122,9 +119,9 @@ const dayKey=d=>[d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).pa
 const dayDate=k=>{const [y,m,d]=k.split('-').map(Number);return new Date(y,m-1,d)};
 const longDate=d=>d.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
 
-let data={days:{},key:''},tab='home',range=30,openDay=null,more=false;
+let data={days:{},key:'',body:{},unit:'lb'},tab='home',range=30,openDay=null,more=false;
 function read(){
-  try{const s=JSON.parse(localStorage.getItem(KEY));if(s)data={days:s.days||{},key:s.key||''}}
+  try{const s=JSON.parse(localStorage.getItem(KEY));if(s)data={days:s.days||{},key:s.key||'',body:s.body||{},unit:s.unit||'lb'}}
   catch(e){$('warn').textContent='Saved data could not be read in this browser.'}
 }
 function save(){
@@ -369,6 +366,97 @@ document.querySelectorAll('.range').forEach(b=>b.onclick=()=>{range=+b.dataset.n
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScan();else{read();render()}});
 window.addEventListener('storage',()=>{read();render()});
 read();$('key').value=data.key;resetForm();show(location.hash.slice(1));render();
+
+const progressStore={
+  get:()=>data,
+  change:fn=>{read();fn(data);save()},
+  days:()=>Object.entries(data.days).filter(([,d])=>d.foods.length).map(([k,d])=>{const o={k};for(const id of ['cal','protein','carbs','fat']){const t=total(d.foods,id);o[id]=t.missing&&!t.sum?null:t.sum}return o})
+};
+// ---- progress page ----
+(()=>{
+  let months=3;
+  const LB=0.45359237,R=n=>Math.round(n*10)/10;
+  const card=$('progress');
+  card.innerHTML=`<h2>Progress</h2>
+<div class="two"><button type="button" data-m="3">3 months</button><button type="button" data-m="6">6 months</button></div>
+<h3>Body reading</h3>
+<form id="bodyform">
+<div class="row"><label for="bdate">Date</label><input id="bdate" type="date" style="width:60%" required></div>
+<div class="row"><label for="bw">Weight</label><span style="display:flex;gap:.4rem"><input id="bw" type="number" min="0" step="any" inputmode="decimal"><select id="bunit"><option>lb</option><option>kg</option></select></span></div>
+<div class="row"><label for="bf1">Scale body fat %</label><input id="bf1" type="number" min="0" max="100" step="any" inputmode="decimal"></div>
+<div class="row"><label for="bf2">Omron body fat %</label><input id="bf2" type="number" min="0" max="100" step="any" inputmode="decimal"></div>
+<button class="wide">Save reading</button>
+</form>
+<div id="bmsg" class="mute" aria-live="polite"></div>
+<div id="charts"></div>
+<details><summary>Saved readings</summary><div id="readings"></div></details>`;
+  const NS='http://www.w3.org/2000/svg';
+  const svg=(tag,a,text)=>{const e=document.createElementNS(NS,tag);for(const k in a)e.setAttribute(k,a[k]);if(text!=null)e.textContent=text;return e};
+  const iso=d=>[d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+  const time=k=>{const [y,m,d]=k.split('-').map(Number);return Date.UTC(y,m-1,d)};
+  const short=k=>new Date(time(k)).toLocaleDateString(undefined,{month:'short',day:'numeric',timeZone:'UTC'});
+  function graph(title,unit,color,points,first,last){
+    const box=el('div');box.append(el('h3','',title));
+    if(!points.length){box.append(el('div','mute','No data yet.'));return box}
+    const W=320,H=130,L=44,Rt=10,T=10,B=22;
+    let lo=Math.min(...points.map(p=>p[1])),hi=Math.max(...points.map(p=>p[1]));
+    if(lo===hi){lo-=1;hi+=1}
+    const x=k=>L+(time(k)-time(first))/(time(last)-time(first))*(W-L-Rt),y=v=>T+(hi-v)/(hi-lo)*(H-T-B);
+    const s=svg('svg',{viewBox:`0 0 ${W} ${H}`,width:'100%',role:'img','aria-label':title+' graph'});
+    const text=(tx,ty,t,anchor)=>s.append(svg('text',{x:tx,y:ty,'text-anchor':anchor,'font-size':11,fill:'var(--mute)'},t));
+    for(const v of [hi,lo]){s.append(svg('line',{x1:L,x2:W-Rt,y1:y(v),y2:y(v),stroke:'var(--line)'}));text(L-6,y(v)+4,R(v),'end')}
+    text(L,H-6,short(first),'start');text(W-Rt,H-6,short(last),'end');
+    s.append(svg('polyline',{points:points.map(p=>x(p[0])+','+y(p[1])).join(' '),fill:'none',stroke:color,'stroke-width':2}));
+    const read=el('div','mute'),say=p=>read.textContent=`${short(p[0])}: ${R(p[1])} ${unit}`.trim();
+    for(const p of points){
+      s.append(svg('circle',{cx:x(p[0]),cy:y(p[1]),r:4,fill:color}));
+      const hit=svg('circle',{cx:x(p[0]),cy:y(p[1]),r:12,fill:'transparent'});
+      hit.onclick=hit.onpointerenter=()=>say(p);s.append(hit);
+    }
+    say(points[points.length-1]);box.append(s,read);return box;
+  }
+  function draw(){
+    const store=progressStore.get(),unit=store.unit||'lb',now=new Date();
+    card.querySelectorAll('[data-m]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.m===months)));
+    const first=iso(new Date(now.getFullYear(),now.getMonth()-months,now.getDate())),last=iso(now);
+    const within=k=>k>=first&&k<=last;
+    $('bunit').value=unit;
+    const keys=Object.keys(store.body).sort(),shown=keys.filter(within);
+    const weight=b=>b.w==null?null:b.unit===unit?b.w:unit==='kg'?b.w*LB:b.w/LB;
+    const fat=b=>{const v=[b.f1,b.f2].filter(n=>n!=null);return v.length?v.reduce((a,n)=>a+n,0)/v.length:null};
+    const series=fn=>shown.map(k=>[k,fn(store.body[k])]).filter(p=>p[1]!=null);
+    const days=progressStore.days().filter(d=>within(d.k)).sort((a,b)=>a.k.localeCompare(b.k));
+    const eat=id=>days.filter(d=>d[id]!=null).map(d=>[d.k,d[id]]);
+    $('charts').replaceChildren(
+      graph('Body weight',unit,'#2a78d6',series(weight),first,last),
+      graph('Body fat (average)','%','#2a78d6',series(fat),first,last),
+      graph('Calories','calories','#2a78d6',eat('cal'),first,last),
+      graph('Protein','g','#2a78d6',eat('protein'),first,last),
+      graph('Carbs','g','#eda100',eat('carbs'),first,last),
+      graph('Fat','g','#c2437a',eat('fat'),first,last));
+    $('readings').replaceChildren(...(keys.length?[...keys].reverse().map(k=>{
+      const b=store.body[k],r=el('div','row'),x=el('button','','Remove');x.type='button';
+      x.onclick=()=>{progressStore.change(s=>{delete s.body[k]});draw()};
+      r.append(el('span','',[short(k),weight(b)!=null?R(weight(b))+' '+unit:'',fat(b)!=null?R(fat(b))+'% fat':''].filter(Boolean).join(', ')),x);
+      return r;
+    }):[el('div','mute','None yet.')]));
+  }
+  card.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{months=+b.dataset.m;draw()});
+  $('bunit').onchange=()=>{progressStore.change(s=>{s.unit=$('bunit').value});draw()};
+  $('bodyform').onsubmit=e=>{
+    e.preventDefault();
+    const val=id=>$(id).value===''?null:Number($(id).value),k=$('bdate').value,w=val('bw'),f1=val('bf1'),f2=val('bf2');
+    if(w==null&&f1==null&&f2==null){$('bmsg').textContent='Enter at least one number.';return}
+    // A second save on the same date keeps the boxes left empty this time.
+    progressStore.change(s=>{const old=s.body[k]||{},b={w:old.w??null,unit:old.unit||$('bunit').value,f1:old.f1??null,f2:old.f2??null};
+      if(w!=null){b.w=w;b.unit=$('bunit').value}if(f1!=null)b.f1=f1;if(f2!=null)b.f2=f2;s.body[k]=b});
+    $('bw').value=$('bf1').value=$('bf2').value='';$('bmsg').textContent='Saved.';draw();
+  };
+  $('bdate').value=iso(new Date());
+  document.querySelector('[data-go="progress"]').addEventListener('click',draw);
+  window.addEventListener('hashchange',draw);
+  draw();
+})();
 </script>
 </body>
 </html>
