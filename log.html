@@ -51,12 +51,12 @@ summary{cursor:pointer;font-weight:700}
 <div class="mute"><span id="date"></span>. Saved in this browser only.</div>
 <div id="warn" class="note" role="alert"></div>
 
-<section data-tab="today">
+<section data-tab="home">
 <h2>Today's totals</h2>
 <div id="totals"></div>
 </section>
 
-<section data-tab="today">
+<section data-tab="home">
 <h2>Add food</h2>
 <div class="two big"><button type="button" id="searchbtn">Search food</button><button type="button" id="scanbtn">Scan barcode</button></div>
 <div id="searchbox" hidden>
@@ -81,10 +81,11 @@ summary{cursor:pointer;font-weight:700}
 </form>
 </section>
 
-<nav class="tabs">
+<nav class="tabs" data-tab="home">
 <button type="button" class="tab" data-go="today">Today</button><button type="button" class="tab" data-go="week">Week</button><button type="button" class="tab" data-go="history">History</button>
 </nav>
 
+<button type="button" class="wide" id="back" style="margin:0 0 1rem" hidden>← Back</button>
 <section data-tab="today">
 <h2>Eaten today</h2>
 <div class="side"><div id="list"></div>
@@ -115,7 +116,7 @@ const dayKey=d=>[d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).pa
 const dayDate=k=>{const [y,m,d]=k.split('-').map(Number);return new Date(y,m-1,d)};
 const longDate=d=>d.toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
 
-let data={days:{},key:''},tab='today',range=30,openDay=null,more=false;
+let data={days:{},key:''},tab='home',range=30,openDay=null,more=false;
 function read(){
   try{const s=JSON.parse(localStorage.getItem(KEY));if(s)data={days:s.days||{},key:s.key||''}}
   catch(e){$('warn').textContent='Saved data could not be read in this browser.'}
@@ -209,11 +210,15 @@ function render(){
   renderToday(dayKey(now));renderWeek();renderHistory();
 }
 function show(t){
-  tab=t;
-  if(t!=='today')stopScan();
-  document.querySelectorAll('[data-tab]').forEach(x=>x.hidden=x.dataset.tab!==t);
-  document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.go===t)));
+  tab=['today','week','history'].includes(t)?t:'home';
+  if(tab!=='home')stopScan();
+  document.querySelectorAll('[data-tab]').forEach(x=>x.hidden=x.dataset.tab!==tab);
+  $('back').hidden=tab==='home';
+  scrollTo(0,0);
 }
+// The address changes with the page, so the phone's own back button works too.
+function go(t){location.hash=t;show(t)}
+window.addEventListener('hashchange',()=>show(location.hash.slice(1)));
 
 // ---- entry form ----
 ITEMS.forEach(([id,label,unit,sub])=>{
@@ -351,12 +356,13 @@ $('key').onchange=()=>{read();data.key=$('key').value.trim();save()};
 
 $('addwater').onclick=()=>{const n=Number($('water').value);if(n>0){change(dayKey(new Date()),d=>d.water.push(n));$('water').value=''}};
 $('undowater').onclick=()=>change(dayKey(new Date()),d=>d.water.pop());
-document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>show(b.dataset.go));
+$('back').onclick=()=>go('home');
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>go(b.dataset.go));
 document.querySelectorAll('.range').forEach(b=>b.onclick=()=>{range=+b.dataset.n;renderHistory()});
 // Picks up a new date, and entries made in another tab.
 document.addEventListener('visibilitychange',()=>{if(document.hidden)stopScan();else{read();render()}});
 window.addEventListener('storage',()=>{read();render()});
-read();$('key').value=data.key;resetForm();show('today');render();
+read();$('key').value=data.key;resetForm();show(location.hash.slice(1));render();
 </script>
 </body>
 </html>
