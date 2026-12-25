@@ -81,6 +81,7 @@ summary{cursor:pointer;font-weight:700}
 </form>
 </section>
 
+<button type="button" class="wide tab" data-go="progress" data-tab="home" style="margin:0">Progress</button>
 <nav class="tabs" data-tab="home">
 <button type="button" class="tab" data-go="today">Today</button><button type="button" class="tab" data-go="week">Week</button><button type="button" class="tab" data-go="history">History</button>
 </nav>
@@ -90,6 +91,11 @@ summary{cursor:pointer;font-weight:700}
 <h2>Eaten today</h2>
 <div class="side"><div id="list"></div>
 <div class="water"><h3 style="margin-top:0">Water</h3><div><strong id="wtotal" style="display:inline">0</strong> oz</div><input id="water" type="number" min="0" step="any" inputmode="decimal" aria-label="Water in ounces" placeholder="oz"><button type="button" id="addwater">Add water</button><button type="button" id="undowater">Undo</button></div></div>
+</section>
+
+<section data-tab="progress" hidden>
+<h2>Progress</h2>
+<div class="mute">No graphs yet.</div>
 </section>
 
 <section data-tab="week" hidden>
@@ -210,7 +216,7 @@ function render(){
   renderToday(dayKey(now));renderWeek();renderHistory();
 }
 function show(t){
-  tab=['today','week','history'].includes(t)?t:'home';
+  tab=['today','week','history','progress'].includes(t)?t:'home';
   if(tab!=='home')stopScan();
   document.querySelectorAll('[data-tab]').forEach(x=>x.hidden=x.dataset.tab!==tab);
   $('back').hidden=tab==='home';
