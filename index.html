@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Macro Calculator</title>
+<meta name="claude:search" content="A macro calculator. Enter a basal metabolic rate, pick an activity level and set protein, carbs and fat by percentage or grams to see daily calories and a pie chart.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--ink:#191919;--mute:#5c5c5c;--line:#d8d8d4;--p:#2a78d6;--c:#eda100;--f:#c2437a}
+@media(prefers-color-scheme:dark){:root{--bg:#151515;--card:#202020;--ink:#f2f2f2;--mute:#b5b5b5;--line:#3a3a3a}}
+:root[data-theme=dark]{--bg:#151515;--card:#202020;--ink:#f2f2f2;--mute:#b5b5b5;--line:#3a3a3a}
+:root[data-theme=light]{--bg:#f6f6f4;--card:#fff;--ink:#191919;--mute:#5c5c5c;--line:#d8d8d4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.5 system-ui,sans-serif}
+main{max-width:34rem;margin:0 auto;padding:1rem}
+blockquote{margin:.5rem 0 1rem;font-style:italic}
+cite{display:block;margin-top:.3rem;color:var(--mute);font-size:.9rem}
+h1{font-size:1.5rem;margin:.5rem 0 1rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:1rem;margin-bottom:1rem}
+h2{font-size:1.05rem;margin:0 0 .6rem}
+input{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:.5rem;width:7rem}
+.levels{display:grid;grid-template-columns:repeat(2,1fr);gap:.5rem}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:.6rem .2rem;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+#give{margin-top:.5rem}
+[hidden]{display:none!important}
+#adj{margin-top:.75rem}
+.amtrow{display:flex;align-items:center;gap:.6rem;margin-top:.3rem}
+#all{padding:.5rem 1.2rem}
+td input{width:4.6rem;padding:.4rem .15rem;text-align:right}
+td .dot{display:inline-block;margin-right:.4rem}
+.dot{width:.8rem;height:.8rem;border-radius:50%}
+button:disabled{opacity:.4;cursor:default}
+#pie span{position:absolute;transform:translate(-50%,-50%);font-size:.9rem;font-weight:700;color:#fff}
+#pie span.c{color:#191919}
+#pie{position:relative;width:14rem;height:14rem;border-radius:50%;margin:.5rem auto 1rem;background:var(--line)}
+table{width:100%;border-collapse:collapse}
+td,th{text-align:right;padding:.35rem 0;border-bottom:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left}
+.big{font-size:1.8rem;font-weight:700}
+.mute{color:var(--mute);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<blockquote>“No man has the right to be an amateur in the matter of his physical training. It is a shame for a man to grow old without seeing the beauty and strength of which his body is capable.”<cite>— attributed to Socrates</cite></blockquote>
+<h1>Macro Calculator</h1>
+<section>
+<h2><label for="bmr">1. Your BMR (calories)</label></h2>
+<input id="bmr" type="number" min="0" inputmode="numeric">
+</section>
+<section>
+<h2>2. Activity</h2>
+<div class="levels">
+<button data-l="0.25" aria-pressed="false">Light</button>
+<button data-l="0.35" aria-pressed="false">Moderate</button>
+<button data-l="0.45" aria-pressed="false">Heavy</button>
+<button data-l="0.5" aria-pressed="false">Extreme</button>
+</div>
+</section>
+<section>
+<h2>Your day</h2>
+<div class="big" id="kcal">–</div>
+<div id="pie" role="img" aria-label="Macro pie chart"></div>
+<table>
+<thead><tr><th>Macro</th><th>%</th><th>Grams</th><th>Calories</th></tr></thead>
+<tbody id="rows"></tbody>
+</table>
+<div id="sum" class="mute" aria-live="polite"></div>
+<div id="give" class="levels"></div>
+<div id="adj" hidden>
+<label for="amt" id="amtlabel"></label>
+<div class="amtrow"><input id="amt" type="number" min="0" step="any" inputmode="decimal"><span>g</span><button id="all">All</button></div>
+</div>
+</section>
+<div id="status" class="mute" aria-live="polite"></div>
+</main>
+<script>
+const $=i=>document.getElementById(i),KEY='macro-calc';
+// [name, key, calories per gram, color]
+const MACROS=[['Protein','p',4,'--p'],['Carbs','c',4,'--c'],['Fat','f',9,'--f']];
+let level=null,ref=null,timer,touched=false,last=null;
+// The macro being topped up or trimmed: {k, dir: 1 add or -1 take, base: its calories before, max: calories on offer}.
+let adj=null;
+// What was typed for each macro: {v, u:'%' or 'g'}, or null.
+let m={p:null,c:null,f:null};
+const state=()=>({bmr:$('bmr').value,level,m});
+const total=()=>{const b=Number($('bmr').value);return b>0&&level?b*(1+level):null};
+
+// Calories for each macro. Without a daily total, percentages work on a total of 100.
+function calc(){
+  const kcal=total(),usable=kcal!==null||MACROS.every(x=>m[x[1]]?.u!=='g'),T=kcal??100;
+  const cal={};
+  MACROS.forEach(([,k,per])=>{const e=m[k];cal[k]=e&&usable?(e.u==='g'?e.v*per:T*e.v/100):null});
+  const empty=MACROS.filter(x=>!m[x[1]]).map(x=>x[1]);
+  const sum=Object.values(cal).reduce((a,v)=>a+(v||0),0);
+  let auto=null;
+  if(usable&&empty.length===1&&T-sum>=-0.5){auto=empty[0];cal[auto]=Math.max(0,T-sum)}
+  const rem=usable?T-sum-(auto?cal[auto]:0):null;
+  return {kcal,usable,T,cal,auto,rem,full:MACROS.every(x=>cal[x[1]]!==null)};
+}
+const shown=(r,k,per,u)=>{
+  if(m[k]?.u===u)return m[k].u==='g'?Math.round(m[k].v*10)/10:Math.round(m[k].v*10)/10;
+  if(r.cal[k]===null)return '';
+  if(u==='g')return r.kcal===null?'':Math.round(r.cal[k]/per);
+  return Math.round(r.cal[k]/r.T*1000)/10;
+};
+function render(){
+  document.querySelectorAll('[data-l]').forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.l===level)));
+  const r=calc();
+  $('kcal').textContent=r.kcal?Math.round(r.kcal).toLocaleString()+' calories':'–';
+  MACROS.forEach(([,k,per])=>{
+    for(const u of ['%','g']){const el=$(k+u);if(el!==document.activeElement)el.value=shown(r,k,per,u)}
+    $(k+'cal').textContent=r.kcal&&r.cal[k]!==null?Math.round(r.cal[k]):'–';
+  });
+  // Pie: coloured slices labelled with their share of the day, grey for calories not assigned yet.
+  // When over, slices are sized against their own sum so they still fit; labels keep the real share.
+  let at=0;
+  const sum=Object.values(r.cal).reduce((a,v)=>a+(v||0),0),size=Math.max(r.T,sum),slices=[],labels=[];
+  MACROS.filter(x=>r.cal[x[1]]).forEach(([,k,,color])=>{
+    const part=r.cal[k]/size,mid=(at/100+part/2)*2*Math.PI,l=document.createElement('span');
+    slices.push(`var(${color}) ${at}% ${at+=part*100}%`);
+    l.textContent=Math.round(r.cal[k]/r.T*1000)/10+'%';
+    l.className=k;l.style.left=50+32*Math.sin(mid)+'%';l.style.top=50-32*Math.cos(mid)+'%';
+    labels.push(l);
+  });
+  $('pie').style.background=slices.length?'conic-gradient('+slices.concat(`var(--line) ${at}% 100%`).join(',')+')':'var(--line)';
+  $('pie').replaceChildren(...labels);
+  $('pie').setAttribute('aria-label',['Macro pie chart',...MACROS.filter(x=>r.cal[x[1]]).map(([n,k])=>n+' '+Math.round(r.cal[k]/r.T*1000)/10+'%')].join(', '));
+  let msg='',show=[];
+  if(!r.usable)msg='Enter your BMR and pick an activity to use grams.';
+  else if(MACROS.some(x=>m[x[1]])){
+    const off=Math.abs(r.rem)>0.5;
+    const n=r.kcal?Math.round(Math.abs(r.rem))+' calories':Math.round(Math.abs(r.rem)*10)/10+'%';
+    if(off)msg=r.rem<0?n+' over.'+(adj?'':' Which one should give way?'):n+' left.'+(r.full&&!adj?' Where should it go?':'');
+    else if(adj)msg='All calories assigned.';
+    if(adj||(off&&(r.rem<0||r.full)))show=MACROS.filter(x=>x[1]!==last&&m[x[1]]).map(x=>x[1]);
+  }
+  $('sum').textContent=msg;
+  MACROS.forEach(([name,k])=>{
+    const b=choice[k],over=r.rem<0,off=r.rem!==null&&Math.abs(r.rem)>0.5;
+    b.hidden=!show.includes(k);
+    b.textContent=(off?(over?'Take from ':'Add to '):'')+name;
+    b.setAttribute('aria-pressed',String(adj?.k===k));
+    b.disabled=adj?.k!==k&&(!off||(over&&r.cal[k]<0.5));
+  });
+  $('adj').hidden=!adj||!r.kcal;
+  if(adj&&r.kcal){
+    const [name,,per]=MACROS.find(x=>x[1]===adj.k);
+    const max=Math.floor((adj.dir<0?Math.min(adj.max,adj.base):adj.max)/per);
+    $('amtlabel').textContent=(adj.dir<0?'Take from ':'Add to ')+name+': up to '+max+' g';
+  }
+}
+// Move calories into or out of the chosen macro, keeping the unit it was typed in.
+function setAdjusted(cal){
+  const [,k,per]=MACROS.find(x=>x[1]===adj.k),T=calc().T,u=m[k].u;
+  m[k]={u,v:u==='g'?Math.max(0,cal)/per:Math.max(0,cal)/T*100};save();
+}
+$('amt').addEventListener('input',()=>{
+  const per=MACROS.find(x=>x[1]===adj.k)[2];
+  setAdjusted(adj.base+adj.dir*per*Math.max(0,Number($('amt').value)));
+});
+$('all').addEventListener('click',()=>{
+  const per=MACROS.find(x=>x[1]===adj.k)[2],cal=adj.dir<0?Math.min(adj.max,adj.base):adj.max;
+  $('amt').value=Math.round(cal/per*10)/10;setAdjusted(adj.base+adj.dir*cal);
+});
+// Once a number is finished, keep the filled-in third macro so later changes ask first.
+function keepAuto(){
+  const r=calc();if(!r.auto)return;
+  const x=MACROS.find(x=>x[1]===r.auto);
+  const u=r.kcal&&MACROS.some(y=>m[y[1]]?.u==='g')?'g':'%';
+  m[r.auto]={u,v:u==='g'?r.cal[r.auto]/x[2]:r.cal[r.auto]/r.T*100};save();
+}
+const choice={};
+MACROS.forEach(([,k])=>{
+  const b=choice[k]=document.createElement('button');b.hidden=true;$('give').append(b);
+  b.onclick=()=>{
+    if(adj?.k===k)return;
+    const r=calc();adj={k,dir:r.rem<0?-1:1,base:r.cal[k],max:Math.abs(r.rem)};$('amt').value='';render();$('amt').focus();
+  };
+});
+MACROS.forEach(([name,k,,color])=>{
+  const tr=document.createElement('tr'),td=()=>tr.appendChild(document.createElement('td'));
+  const dot=document.createElement('span');dot.className='dot';dot.style.background=`var(${color})`;
+  td().append(dot,name);
+  for(const u of ['%','g']){
+    const i=document.createElement('input');i.id=k+u;i.type='number';i.min=0;i.step='any';i.inputMode='decimal';
+    i.setAttribute('aria-label',name+(u==='g'?' grams':' percent'));
+    i.addEventListener('input',()=>{m[k]=i.value===''||+i.value<0?null:{v:+i.value,u};last=k;adj=null;save()});
+    i.addEventListener('change',keepAuto);
+    // Refresh only this box: redrawing the buttons here would swallow a click on them.
+    i.addEventListener('blur',()=>i.value=shown(calc(),k,MACROS.find(x=>x[1]===k)[2],u));
+    td().append(i);
+  }
+  td().id=k+'cal';
+  $('rows').append(tr);
+});
+function apply(s){
+  if(!s)return;
+  $('bmr').value=s.bmr??'';level=s.level??null;
+  // Older saves held plain percentages in p, c and f.
+  MACROS.forEach(([,k])=>m[k]=s.m?s.m[k]??null:(s[k]?{v:+s[k],u:'%'}:null));
+  m={...m};render();
+}
+function save(){
+  touched=true;render();
+  try{localStorage.setItem(KEY,JSON.stringify(state()))}catch(e){}
+  clearTimeout(timer);
+  timer=setTimeout(()=>ref&&ref.set(state()).then(()=>$('status').textContent='Saved.',()=>$('status').textContent='Saved on this device only.'),600);
+}
+$('bmr').addEventListener('input',()=>{last=null;adj=null;save()});
+document.querySelectorAll('[data-l]').forEach(b=>b.addEventListener('click',()=>{level=+b.dataset.l;last=null;adj=null;save()}));
+try{apply(JSON.parse(localStorage.getItem(KEY)))}catch(e){}
+render();
+(async()=>{
+  try{
+    const [db,user]=await Promise.all([window.claude?.use('db'),window.claude?.use('user')]);
+    const id=db&&user&&await user.id();
+    if(!id){$('status').textContent='Saved on this device only.';return}
+    ref=db.doc('data/users/'+id+'/calculator');
+    const snap=await ref.get();
+    if(touched)save();else if(snap.exists)apply(snap.data());
+  }catch(e){$('status').textContent='Saved on this device only.'}
+})();
+</script>
+</body>
+</html>
